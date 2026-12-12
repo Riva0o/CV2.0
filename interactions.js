@@ -6,14 +6,15 @@ export function initAtmosphere(root) {
   const options = {passive:true, signal:controller.signal};
   const cleanup = [];
   const clamp = (v,a=0,b=1) => Math.max(a,Math.min(b,v));
-  const stage = root.querySelector('.immersive');
+  const stage = root.querySelector('.intro-backdrop');
   const story = root.querySelector('.studio-story');
   let scrollFrame=0;
   const updateStory=()=>{
     scrollFrame=0;
     if(!story)return;
     const r=story.getBoundingClientRect();
-    const progress=clamp(-r.top/Math.max(1,r.height-innerHeight));
+    const headerHeight=root.querySelector('.header')?.getBoundingClientRect().height||0;
+    const progress=clamp((headerHeight-r.top)/Math.max(1,r.height-innerHeight+headerHeight));
     story.style.setProperty('--story-progress',progress);
     story.querySelectorAll('.story-lines p').forEach((p,i)=>{
       const amount=reduced.matches?1:clamp((progress-i*.25)/.24);
@@ -26,16 +27,31 @@ export function initAtmosphere(root) {
   window.addEventListener('resize',scheduleStory,options);
   updateStory();cleanup.push(()=>cancelAnimationFrame(scrollFrame));
   if(stage){
-    const canvas=stage.querySelector('canvas');
-    const ctx=canvas.getContext('2d');
+    const canvas=stage.querySelector('canvas.mist');
+    const image=stage.querySelector('.relief-background');
     const toggle=stage.querySelector('.reveal-toggle');
-    const img=stage.querySelector('img');
-    img.addEventListener('error',()=>{canvas.hidden=true;stage.classList.add('relief-unavailable');toggle.hidden=true;stage.querySelector('.mist-hint').textContent='浮雕背景暂时无法加载';},{once:true,signal:controller.signal});
+    const hint=stage.querySelector('.mist-hint');
+    const mobile=matchMedia('(max-width: 700px)');
+    let reliefAvailable=true;
+    const unavailable=message=>{
+      reliefAvailable=false;stage.classList.add('relief-unavailable');
+      if(canvas)canvas.hidden=true;
+      if(toggle)toggle.hidden=true;
+      if(hint)hint.textContent=message;
+    };
+    image?.addEventListener('error',()=>unavailable('浮雕背景暂时无法加载'),{once:true,signal:controller.signal});
+    if(image?.complete&&image.naturalWidth===0)unavailable('浮雕背景暂时无法加载');
+    const ctx=canvas?.getContext('2d');
     if(ctx){
-      let width=0,height=0,raf=0,last=0,lastInput=0,visible=true,revealed=false,previous=null;
+      let width=0,height=0,raf=0,last=0,lastInput=0,visible=!mobile.matches,previous=null,revealed=reduced.matches;
       const size=()=>{
-        const rect=stage.getBoundingClientRect();const dpr=Math.min(devicePixelRatio||1,1.5);
-        width=rect.width;height=rect.height;canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
+        const rect=stage.getBoundingClientRect();
+        width=rect.width;height=rect.height;
+        if(mobile.matches){canvas.hidden=true;return;}
+        const area=Math.max(1,width*height);
+        const dpr=Math.min(devicePixelRatio||1,1.25,Math.sqrt(4000000/area));
+        canvas.style.width=`${width}px`;canvas.style.height=`${height}px`;
+        canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
         ctx.globalCompositeOperation='source-over';ctx.fillStyle='#f3f2ec';ctx.fillRect(0,0,width,height);
         canvas.style.opacity=revealed?'0':'1';
       };
@@ -44,7 +60,7 @@ export function initAtmosphere(root) {
         ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
       };
       const paint=e=>{
-        if(reduced.matches||revealed||!visible)return;
+        if(reduced.matches||mobile.matches||revealed||!visible)return;
         const rect=stage.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
         if(x<0||y<0||x>width||y>height){previous=null;return;}
         const radius=Math.min(190,Math.max(100,width*.105));
@@ -53,27 +69,42 @@ export function initAtmosphere(root) {
         ctx.globalCompositeOperation='source-over';previous={x,y};lastInput=performance.now();wake();
       };
       const animate=time=>{
-        raf=0;if(!visible||revealed||reduced.matches)return;
+        raf=0;if(!visible||reduced.matches||mobile.matches||revealed)return;
         const dt=Math.min(60,time-(last||time));last=time;
         ctx.globalCompositeOperation='source-over';ctx.fillStyle=`rgba(243,242,236,${1-Math.exp(-dt/3300)})`;ctx.fillRect(0,0,width,height);
         if(time-lastInput<14000)raf=requestAnimationFrame(animate);
       };
       const wake=()=>{if(!raf){last=0;raf=requestAnimationFrame(animate);}};
       const resetPointer=()=>{previous=null;};
+      const updateReveal=()=>{
+        if(toggle){toggle.setAttribute('aria-pressed',String(revealed));toggle.textContent=revealed?'恢复雾气 −':'揭开浮雕 ＋';}
+        size();
+      };
+      const updateResponsive=()=>{
+        canvas.hidden=mobile.matches||!reliefAvailable;
+        if(toggle)toggle.hidden=mobile.matches||!reliefAvailable;
+        if(mobile.matches){cancelAnimationFrame(raf);raf=0;previous=null;}
+        else size();
+      };
       stage.addEventListener('pointermove',paint,options);
       stage.addEventListener('pointerdown',paint,options);
       stage.addEventListener('pointerleave',resetPointer,options);
       stage.addEventListener('pointerup',resetPointer,options);
-      toggle.addEventListener('click',()=>{revealed=!revealed;toggle.setAttribute('aria-pressed',String(revealed));toggle.textContent=revealed?'恢复雾气 −':'揭开浮雕 ＋';size();},{signal:controller.signal});
-      const onPreference=()=>{revealed=reduced.matches;toggle.setAttribute('aria-pressed',String(revealed));toggle.textContent=revealed?'恢复雾气 −':'揭开浮雕 ＋';size();};
-      reduced.addEventListener('change',onPreference,{signal:controller.signal});
+      toggle?.addEventListener('click',()=>{revealed=reduced.matches||!revealed;updateReveal();},{signal:controller.signal});
+      reduced.addEventListener('change',()=>{revealed=reduced.matches;updateReveal();},{signal:controller.signal});
+      mobile.addEventListener('change',updateResponsive,{signal:controller.signal});
       const ro=new ResizeObserver(size);ro.observe(stage);cleanup.push(()=>ro.disconnect());
       const io=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;if(!visible){cancelAnimationFrame(raf);raf=0;previous=null;}else if(performance.now()-lastInput<14000)wake();});io.observe(stage);cleanup.push(()=>io.disconnect());
-      if(reduced.matches)revealed=true;size();onPreference();cleanup.push(()=>cancelAnimationFrame(raf));
+      updateReveal();updateResponsive();cleanup.push(()=>cancelAnimationFrame(raf));
+    }else{
+      stage.classList.add('relief-unavailable');
+      if(canvas)canvas.hidden=true;
+      if(toggle)toggle.hidden=true;
+      if(hint)hint.textContent='雾气效果暂时不可用';
     }
   }
   // Preserve markup and text order; only short text receives individual hover units.
-  root.querySelectorAll('h1,h2,h3,h4,.story-lines p,.hero-signature').forEach(el=>{
+  root.querySelectorAll('h1,h2').forEach(el=>{
     if(el.classList.contains('type-interactive'))return;
     el.classList.add('type-interactive');
     const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
@@ -91,9 +122,9 @@ export function initAtmosphere(root) {
   // Each divider reacts to crossing, bends towards the pointer, then rings down.
   const strings=[];
   const ns='http://www.w3.org/2000/svg';
-  root.querySelectorAll('.section-heading,.next-project,.contact-bottom,.discipline,.cv-row,.cv-group>h3,.detail-top').forEach(host=>{
+  [...root.querySelectorAll('.section-heading,.next-project,.contact-bottom')].slice(0,3).forEach(host=>{
     const bottom=host.matches('.cv-row,.cv-group>h3,.detail-top');
-    host.classList.add(bottom?'has-string-bottom':'has-string');const svg=document.createElementNS(ns,'svg');svg.classList.add('string-line');if(bottom)svg.classList.add('string-line-bottom');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(ns,'path');svg.append(path);host.prepend(svg);
+    host.classList.add(bottom?'has-string-bottom':'has-string');const svg=document.createElementNS(ns,'svg');svg.classList.add('string-line');if(bottom)svg.classList.add('string-line-bottom');svg.setAttribute('aria-hidden','true');svg.setAttribute('role','presentation');svg.setAttribute('focusable','false');const path=document.createElementNS(ns,'path');svg.append(path);host.prepend(svg);
     const state={svg,path,width:1,at:.5,offset:0,velocity:0,grab:false,previous:null};strings.push(state);
     const resize=()=>{state.width=svg.getBoundingClientRect().width;svg.setAttribute('viewBox',`0 0 ${state.width} 64`);draw(state);};
     const ro=new ResizeObserver(resize);ro.observe(svg);resize();cleanup.push(()=>ro.disconnect());
