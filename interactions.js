@@ -43,7 +43,7 @@ export function initAtmosphere(root) {
     if(image?.complete&&image.naturalWidth===0)unavailable('浮雕背景暂时无法加载');
     const ctx=canvas?.getContext('2d');
     if(ctx){
-      let width=0,height=0,raf=0,last=0,lastInput=0,visible=!mobile.matches,previous=null,revealed=reduced.matches;
+      let width=0,height=0,raf=0,last=0,restoreElapsed=0,restorePending=false,visible=!mobile.matches,previous=null,revealed=reduced.matches;
       const size=()=>{
         const rect=stage.getBoundingClientRect();
         width=rect.width;height=rect.height;
@@ -54,9 +54,10 @@ export function initAtmosphere(root) {
         canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);
         ctx.globalCompositeOperation='source-over';ctx.fillStyle='#f3f2ec';ctx.fillRect(0,0,width,height);
         canvas.style.opacity=revealed?'0':'1';
+        restoreElapsed=0;restorePending=false;
       };
       const dab=(x,y,radius)=>{
-        const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,'rgba(0,0,0,.36)');g.addColorStop(.38,'rgba(0,0,0,.30)');g.addColorStop(.72,'rgba(0,0,0,.12)');g.addColorStop(1,'rgba(0,0,0,0)');
+        const g=ctx.createRadialGradient(x,y,0,x,y,radius);g.addColorStop(0,'rgba(0,0,0,.96)');g.addColorStop(.38,'rgba(0,0,0,.76)');g.addColorStop(.72,'rgba(0,0,0,.3)');g.addColorStop(1,'rgba(0,0,0,0)');
         ctx.fillStyle=g;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
       };
       const paint=e=>{
@@ -66,13 +67,15 @@ export function initAtmosphere(root) {
         const radius=Math.min(190,Math.max(100,width*.105));
         ctx.globalCompositeOperation='destination-out';
         if(previous){const length=Math.hypot(x-previous.x,y-previous.y),steps=Math.min(28,Math.max(1,Math.ceil(length/16)));for(let i=1;i<=steps;i++)dab(previous.x+(x-previous.x)*i/steps,previous.y+(y-previous.y)*i/steps,radius);}else dab(x,y,radius);
-        ctx.globalCompositeOperation='source-over';previous={x,y};lastInput=performance.now();wake();
+        ctx.globalCompositeOperation='source-over';previous={x,y};restoreElapsed=0;restorePending=true;wake();
       };
       const animate=time=>{
         raf=0;if(!visible||reduced.matches||mobile.matches||revealed)return;
         const dt=Math.min(60,time-(last||time));last=time;
         ctx.globalCompositeOperation='source-over';ctx.fillStyle=`rgba(243,242,236,${1-Math.exp(-dt/3300)})`;ctx.fillRect(0,0,width,height);
-        if(time-lastInput<14000)raf=requestAnimationFrame(animate);
+        restoreElapsed+=dt;
+        if(restoreElapsed<15000)raf=requestAnimationFrame(animate);
+        else{restorePending=false;previous=null;}
       };
       const wake=()=>{if(!raf){last=0;raf=requestAnimationFrame(animate);}};
       const resetPointer=()=>{previous=null;};
@@ -86,6 +89,10 @@ export function initAtmosphere(root) {
         if(mobile.matches){cancelAnimationFrame(raf);raf=0;previous=null;}
         else size();
       };
+      document.addEventListener('visibilitychange',()=>{
+        if(document.hidden){cancelAnimationFrame(raf);raf=0;previous=null;}
+        else if(visible&&restorePending)wake();
+      },{signal:controller.signal});
       stage.addEventListener('pointermove',paint,options);
       stage.addEventListener('pointerdown',paint,options);
       stage.addEventListener('pointerleave',resetPointer,options);
@@ -94,7 +101,7 @@ export function initAtmosphere(root) {
       reduced.addEventListener('change',()=>{revealed=reduced.matches;updateReveal();},{signal:controller.signal});
       mobile.addEventListener('change',updateResponsive,{signal:controller.signal});
       const ro=new ResizeObserver(size);ro.observe(stage);cleanup.push(()=>ro.disconnect());
-      const io=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;if(!visible){cancelAnimationFrame(raf);raf=0;previous=null;}else if(performance.now()-lastInput<14000)wake();});io.observe(stage);cleanup.push(()=>io.disconnect());
+      const io=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;if(!visible){cancelAnimationFrame(raf);raf=0;previous=null;}else if(restorePending)wake();});io.observe(stage);cleanup.push(()=>io.disconnect());
       updateReveal();updateResponsive();cleanup.push(()=>cancelAnimationFrame(raf));
     }else{
       stage.classList.add('relief-unavailable');

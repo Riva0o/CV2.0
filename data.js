@@ -7,7 +7,7 @@ export const site = {
   "email": null,
   "cvFile": null,
   "hero": {
-    "relief": "/media/hero/images/web-background.webp",
+    "relief": "/media/hero/images/web-background.jpg",
     "caption": "AI 生成 · 界面视觉"
   },
   "storyLines": [
